@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive Reinforcement Learning</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        .grid-cell {
+            position: relative;
+            background-color: #f8fafc;
+            border: 2px solid #e2e8f0;
+            border-radius: 0.5rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 2rem;
+            transition: background-color 0.3s;
+        }
+        .grid-cell.obstacle {
+            background-color: #bfdbfe; /* Water puddle */
+            border-color: #60a5fa;
+        }
+        .grid-cell.goal {
+            background-color: #bbf7d0; /* Battery area */
+            border-color: #4ade80;
+        }
+        
+        #agent {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 2.5rem;
+            z-index: 10;
+            transition: all 0.2s ease-in-out;
+            pointer-events: none; /* Let clicks pass through */
+        }
+
+        .q-arrow {
+            position: absolute;
+            font-size: 1rem;
+            color: #10b981;
+            opacity: 0;
+            transition: opacity 0.3s;
+        }
+        .q-up { top: 2px; left: 50%; transform: translateX(-50%); }
+        .q-down { bottom: 2px; left: 50%; transform: translateX(-50%); }
+        .q-left { left: 2px; top: 50%; transform: translateY(-50%); }
+        .q-right { right: 2px; top: 50%; transform: translateY(-50%); }
+
+        .reward-popup {
+            position: absolute;
+            font-weight: bold;
+            font-size: 1.5rem;
+            pointer-events: none;
+            animation: floatUp 1s ease-out forwards;
+            z-index: 20;
+            text-shadow: 1px 1px 2px white;
+        }
+
+        @keyframes floatUp {
+            0% { transform: translateY(0); opacity: 1; }
+            100% { transform: translateY(-30px); opacity: 0; }
+        }
+
+        /* Glowing effect for the active learning step */
+        .step-active {
+            box-shadow: 0 0 0 4px #60a5fa;
+            transform: scale(1.02);
+        }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-800 font-sans min-h-screen flex flex-col">
+
+    <!-- Header -->
+    <header class="bg-white shadow-sm p-6 text-center">
+        <h1 class="text-3xl font-bold text-blue-600 mb-2"><i class="fas fa-brain mr-2"></i>Reinforcement Learning (RL)</h1>
+        <p class="text-gray-600 max-w-2xl mx-auto">
+            "Learning through trying and experiencing success or failures." <br>
+            Watch the AI Agent (Robot) learn the safest path to the Battery (Success) while avoiding Puddles (Failures).
+        </p>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-grow container mx-auto p-4 flex flex-col lg:flex-row gap-8 items-start justify-center mt-6">
+        
+        <!-- Left Column: The Simulation Environment -->
+        <div class="w-full lg:w-1/2 bg-white rounded-xl shadow-lg p-6">
+            <div class="flex justify-between items-center mb-4">
+                <h2 class="text-xl font-bold text-gray-800">Simulation Environment</h2>
+                <div class="text-sm font-semibold bg-blue-100 text-blue-800 px-3 py-1 rounded-full">
+                    Episode: <span id="episode-counter">0</span>
+                </div>
+            </div>
+
+            <!-- The Grid -->
+            <div id="grid-container" class="relative grid grid-cols-5 gap-2 w-full max-w-md mx-auto aspect-square">
+                <!-- Agent -->
+                <div id="agent"><i class="fas fa-robot text-blue-600 drop-shadow-md"></i></div>
+                <!-- Grid Cells will be injected by JS -->
+            </div>
+
+            <!-- Legend -->
+            <div class="mt-6 flex justify-center gap-6 text-sm">
+                <div class="flex items-center gap-2"><i class="fas fa-robot text-blue-600 text-xl"></i> AI Agent</div>
+                <div class="flex items-center gap-2"><i class="fas fa-battery-full text-green-500 text-xl"></i> Success (+10)</div>
+                <div class="flex items-center gap-2"><i class="fas fa-water text-blue-400 text-xl"></i> Failure (-5)</div>
+            </div>
+        </div>
+
+        <!-- Right Column: Controls and Explanation -->
+        <div class="w-full lg:w-1/2 space-y-6">
+            
+            <!-- Controls Panel -->
+            <div class="bg-white rounded-xl shadow-lg p-6">
+                <h2 class="text-xl font-bold text-gray-800 mb-4"><i class="fas fa-gamepad mr-2"></i>Training Controls</h2>
+                
+                <div class="flex flex-wrap gap-3 mb-6">
+                    <button id="btn-step" class="bg-gray-200 hover:bg-gray-300 text-gray-800 font-semibold py-2 px-4 rounded transition">
+                        <i class="fas fa-shoe-prints mr-1"></i> 1 Step
+                    </button>
+                    <button id="btn-auto" class="bg-blue-500 hover:bg-blue-600 text-white font-semibold py-2 px-4 rounded transition">
+                        <i class="fas fa-play mr-1"></i> Auto Train
+                    </button>
+                    <button id="btn-stop" class="bg-red-500 hover:bg-red-600 text-white font-semibold py-2 px-4 rounded transition hidden">
+                        <i class="fas fa-stop mr-1"></i> Stop
+                    </button>
+                    <button id="btn-reset" class="bg-gray-200 hover:bg-gray-300 text-gray-800 font-semibold py-2 px-4 rounded transition ml-auto">
+                        <i class="fas fa-undo mr-1"></i> Reset Brain
+                    </button>
+                </div>
+
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Animation Speed</label>
+                        <input type="range" id="speed-slider" min="50" max="1000" value="200" class="w-full">
+                        <div class="flex justify-between text-xs text-gray-500"><span>Fast</span><span>Slow</span></div>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <input type="checkbox" id="show-arrows" class="w-4 h-4 text-blue-600" checked>
+                        <label for="show-arrows" class="text-sm text-gray-700">Show what the AI has learned (Arrows)</label>
+                    </div>
+                </div>
+            </div>
+
+            <!-- RL Explanation Panel -->
+            <div class="bg-white rounded-xl shadow-lg p-6">
+                <h2 class="text-xl font-bold text-gray-800 mb-4"><i class="fas fa-book-open mr-2"></i>How it works (The RL Loop)</h2>
+                
+                <div class="space-y-3 relative border-l-2 border-gray-200 ml-3 pl-4">
+                    
+                    <div id="step-state" class="p-3 rounded-lg bg-gray-50 transition-all duration-300">
+                        <h3 class="font-bold text-gray-800">1. Observation (State)</h3>
+                        <p class="text-sm text-gray-600">The agent looks at where it currently is in the environment.</p>
+                    </div>
+
+                    <div id="step-action" class="p-3 rounded-lg bg-gray-50 transition-all duration-300">
+                        <h3 class="font-bold text-gray-800">2. Try (Action)</h3>
+                        <p class="text-sm text-gray-600">It decides to move (Up, Down, Left, Right). At first, it's just guessing!</p>
+                    </div>
+
+                    <div id="step-reward" class="p-3 rounded-lg bg-gray-50 transition-all duration-300">
+                        <h3 class="font-bold text-gray-800">3. Consequence (Reward/Penalty)</h3>
+                        <p class="text-sm text-gray-600">It experiences success (+10 for battery) or failure (-5 for puddle, -1 for wasting time).</p>
+                    </div>
+
+                    <div id="step-learn" class="p-3 rounded-lg bg-gray-50 transition-all duration-300">
+                        <h3 class="font-bold text-gray-800">4. Learn (Update Memory)</h3>
+                        <p class="text-sm text-gray-600">It remembers the outcome. Next time, it will prefer actions that led to success.</p>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // --- Environment Configuration ---
+        const GRID_SIZE = 5;
+        const START_POS = { x: 0, y: 4 }; // Bottom left
+        const GOAL_POS = { x: 4, y: 0 };  // Top right
+        const OBSTACLES = [
+            { x: 1, y: 2 }, { x: 2, y: 2 }, { x: 3, y: 2 }, // A wall of puddles
+            { x: 1, y: 1 }
+        ];
+
+        // --- RL Parameters (Q-Learning) ---
+        let qTable = {}; // Maps "x,y" to [up, right, down, left]
+        const ACTIONS = [0, 1, 2, 3]; // 0: Up, 1: Right, 2: Down, 3: Left
+        const LEARNING_RATE = 0.1; // Alpha
+        const DISCOUNT_FACTOR = 0.9; // Gamma
+        let EXPLORATION_RATE = 0.3; // Epsilon (chance to pick random action)
+
+        // --- State Variables ---
+        let currentPos = { ...START_POS };
+        let episodeCount = 0;
+        let isAutoTraining = false;
+        let trainInterval = null;
+        let showArrows = true;
+
+        // --- DOM Elements ---
+        const gridContainer = document.getElementById('grid-container');
+        const agentEl = document.getElementById('agent');
+        const epCounterEl = document.getElementById('episode-counter');
+        const speedSlider = document.getElementById('speed-slider');
+        const loopSteps = {
+            state: document.getElementById('step-state'),
+            action: document.getElementById('step-action'),
+            reward: document.getElementById('step-reward'),
+            learn: document.getElementById('step-learn')
+        };
+
+        // --- Initialization ---
+        function initGrid() {
+            gridContainer.innerHTML = '';
+            gridContainer.appendChild(agentEl); // Keep agent in the DOM
+
+            for (let y = 0; y < GRID_SIZE; y++) {
+                for (let x = 0; x < GRID_SIZE; x++) {
+                    const cell = document.createElement('div');
+                    cell.className = 'grid-cell';
+                    cell.id = `cell-${x}-${y}`;
+
+                    // Add Arrows for Q-Values visualization
+                    cell.innerHTML += `<i class="fas fa-chevron-up q-arrow q-up" id="arrow-${x}-${y}-0"></i>`;
+                    cell.innerHTML += `<i class="fas fa-chevron-right q-arrow q-right" id="arrow-${x}-${y}-1"></i>`;
+                    cell.innerHTML += `<i class="fas fa-chevron-down q-arrow q-down" id="arrow-${x}-${y}-2"></i>`;
+                    cell.innerHTML += `<i class="fas fa-chevron-left q-arrow q-left" id="arrow-${x}-${y}-3"></i>`;
+
+                    // Check for goal/obstacles
+                    if (x === GOAL_POS.x && y === GOAL_POS.y) {
+                        cell.classList.add('goal');
+                        cell.innerHTML += '<i class="fas fa-battery-full text-green-600 z-0"></i>';
+                    } else if (OBSTACLES.some(obs => obs.x === x && obs.y === y)) {
+                        cell.classList.add('obstacle');
+                        cell.innerHTML += '<i class="fas fa-water text-blue-500 z-0 opacity-50"></i>';
+                    }
+
+                    gridContainer.appendChild(cell);
+                    
+                    // Initialize Q-Table state if not exists
+                    if (!qTable[`${x},${y}`]) {
+                        qTable[`${x},${y}`] = [0, 0, 0, 0];
+                    }
+                }
+            }
+            updateAgentPosition();
+        }
+
+        // --- Core RL Functions ---
+        
+        function getState(pos) {
+            return `${pos.x},${pos.y}`;
+        }
+
+        function getPossibleActions(pos) {
+            // Prevent going out of bounds
+            let valid = [];
+            if (pos.y > 0) valid.push(0); // Up
+            if (pos.x < GRID_SIZE - 1) valid.push(1); // Right
+            if (pos.y < GRID_SIZE - 1) valid.push(2); // Down
+            if (pos.x > 0) valid.push(3); // Left
+            return valid;
+        }
+
+        function chooseAction(state, validActions) {
+            // Epsilon-Greedy Strategy (Try vs Use Knowledge)
+            if (Math.random() < EXPLORATION_RATE) {
+                // Explore: Random action
+                return validActions[Math.floor(Math.random() * validActions.length)];
+            } else {
+                // Exploit: Best known action
+                let bestAction = validActions[0];
+                let maxQ = qTable[state][bestAction];
+                
+                for (let a of validActions) {
+                    if (qTable[state][a] > maxQ) {
+                        maxQ = qTable[state][a];
+                        bestAction = a;
+                    }
+                }
+                return bestAction;
+            }
+        }
+
+        function takeAction(pos, action) {
+            let nextPos = { ...pos };
+            if (action === 0) nextPos.y -= 1;
+            if (action === 1) nextPos.x += 1;
+            if (action === 2) nextPos.y += 1;
+            if (action === 3) nextPos.x -= 1;
+            return nextPos;
+        }
+
+        function getReward(pos) {
+            if (pos.x === GOAL_POS.x && pos.y === GOAL_POS.y) return 10; // Success
+            if (OBSTACLES.some(obs => obs.x === pos.x && obs.y === pos.y)) return -5; // Failure
+            return -0.1; // Small penalty for walking to encourage efficiency
+        }
+
+        function updateQValue(state, action, reward, nextState) {
+            let nextMaxQ = Math.max(...qTable[nextState]);
+            
+            // Terminal states have no future rewards
+            if (reward === 10 || reward === -5) {
+                nextMaxQ = 0; 
+            }
+
+            // Q-Learning Formula
+            const currentQ = qTable[state][action];
+            qTable[state][action] = currentQ + LEARNING_RATE * (reward + DISCOUNT_FACTOR * nextMaxQ - currentQ);
+        }
+
+        // --- UI & Animation Functions ---
+
+        function updateAgentPosition() {
+            // Calculate percentage based on grid size for translation
+            const xPercent = (currentPos.x / GRID_SIZE) * 100;
+            const yPercent = (currentPos.y / GRID_SIZE) * 100;
+            
+            // Assuming the agent takes up 1 cell size, which is 100% / GRID_SIZE width of container
+            const cellWidth = 100 / GRID_SIZE;
+            
+            agentEl.style.width = `${cellWidth}%`;
+            agentEl.style.height = `${cellWidth}%`;
+            agentEl.style.left = `${currentPos.x * cellWidth}%`;
+            agentEl.style.top = `${currentPos.y * cellWidth}%`;
+        }
+
+        function showRewardPopup(reward) {
+            const cellWidth = gridContainer.clientWidth / GRID_SIZE;
+            const popup = document.createElement('div');
+            popup.className = 'reward-popup';
+            popup.style.left = `${(currentPos.x * cellWidth) + (cellWidth/2) - 10}px`;
+            popup.style.top = `${(currentPos.y * cellWidth) + (cellWidth/2) - 10}px`;
+            
+            if (reward > 0) {
+                popup.innerText = `+${reward}`;
+                popup.style.color = '#10b981'; // Green
+            } else if (reward <= -5) {
+                popup.innerText = reward;
+                popup.style.color = '#ef4444'; // Red
+            } else {
+                popup.innerText = '-';
+                popup.style.color = '#9ca3af'; // Gray
+                popup.style.fontSize = '1rem';
+            }
+
+            gridContainer.appendChild(popup);
+            setTimeout(() => popup.remove(), 1000);
+        }
+
+        function updateArrows() {
+            if (!showArrows) return;
+            
+            for (let y = 0; y < GRID_SIZE; y++) {
+                for (let x = 0; x < GRID_SIZE; x++) {
+                    const state = `${x},${y}`;
+                    const qs = qTable[state];
+                    const maxQ = Math.max(...qs.map(Math.abs)); // Find max magnitude for scaling opacity
+                    
+                    for (let a = 0; a < 4; a++) {
+                        const arrowEl = document.getElementById(`arrow-${x}-${y}-${a}`);
+                        if (arrowEl) {
+                            if (qs[a] > 0) {
+                                arrowEl.style.opacity = Math.min(0.2 + (qs[a] / 10), 1); // Opacity based on confidence
+                                arrowEl.style.color = '#10b981'; // Green for good
+                            } else if (qs[a] < -1) {
+                                arrowEl.style.opacity = Math.min(0.2 + (Math.abs(qs[a]) / 5), 1);
+                                arrowEl.style.color = '#ef4444'; // Red for bad
+                            } else {
+                                arrowEl.style.opacity = 0;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        function toggleArrows(show) {
+            showArrows = show;
+            const arrows = document.querySelectorAll('.q-arrow');
+            if (!show) {
+                arrows.forEach(a => a.style.opacity = 0);
+            } else {
+                updateArrows();
+            }
+        }
+
+        function highlightStep(stepName) {
+            Object.values(loopSteps).forEach(el => el.classList.remove('step-active', 'shadow-md'));
+            loopSteps[stepName].classList.add('step-active', 'shadow-md');
+        }
+
+        // --- Single Step Logic ---
+        async function step() {
+            // 1. Observation
+            highlightStep('state');
+            const state = getState(currentPos);
+            const validActions = getPossibleActions(currentPos);
+            
+            // 2. Action (Try)
+            await new Promise(r => setTimeout(r, isAutoTraining ? speedSlider.value/4 : 200));
+            highlightStep('action');
+            const action = chooseAction(state, validActions);
+            const nextPos = takeAction(currentPos, action);
+            
+            // Update UI position
+            currentPos = nextPos;
+            updateAgentPosition();
+
+            // 3. Consequence (Reward/Failure)
+            await new Promise(r => setTimeout(r, isAutoTraining ? speedSlider.value/4 : 300));
+            highlightStep('reward');
+            const reward = getReward(currentPos);
+            showRewardPopup(reward);
+
+            // 4. Learn
+            await new Promise(r => setTimeout(r, isAutoTraining ? speedSlider.value/4 : 200));
+            highlightStep('learn');
+            const nextState = getState(currentPos);
+            updateQValue(state, action, reward, nextState);
+            updateArrows();
+
+            // Check Terminal State (Success or Failure)
+            if (reward === 10 || reward === -5) {
+                episodeCount++;
+                epCounterEl.innerText = episodeCount;
+                
+                // Gradually reduce exploration as it learns
+                if (EXPLORATION_RATE > 0.05) {
+                    EXPLORATION_RATE *= 0.99; 
+                }
+
+                await new Promise(r => setTimeout(r, isAutoTraining ? speedSlider.value/2 : 500));
+                
+                // Reset position for next episode
+                currentPos = { ...START_POS };
+                updateAgentPosition();
+            }
+        }
+
+        // --- Controls Handlers ---
+        document.getElementById('btn-step').addEventListener('click', () => {
+            if (!isAutoTraining) step();
+        });
+
+        const btnAuto = document.getElementById('btn-auto');
+        const btnStop = document.getElementById('btn-stop');
+
+        async function autoTrainLoop() {
+            if (!isAutoTraining) return;
+            await step();
+            let delay = parseInt(speedSlider.value);
+            trainInterval = setTimeout(autoTrainLoop, delay);
+        }
+
+        btnAuto.addEventListener('click', () => {
+            isAutoTraining = true;
+            btnAuto.classList.add('hidden');
+            btnStop.classList.remove('hidden');
+            autoTrainLoop();
+        });
+
+        btnStop.addEventListener('click', () => {
+            isAutoTraining = false;
+            clearTimeout(trainInterval);
+            btnStop.classList.add('hidden');
+            btnAuto.classList.remove('hidden');
+        });
+
+        document.getElementById('btn-reset').addEventListener('click', () => {
+            qTable = {};
+            episodeCount = 0;
+            EXPLORATION_RATE = 0.3; // Reset exploration
+            epCounterEl.innerText = '0';
+            currentPos = { ...START_POS };
+            
+            // Re-initialize Q table memory
+            for (let y = 0; y < GRID_SIZE; y++) {
+                for (let x = 0; x < GRID_SIZE; x++) {
+                    qTable[`${x},${y}`] = [0, 0, 0, 0];
+                }
+            }
+            
+            updateAgentPosition();
+            updateArrows();
+            
+            if (isAutoTraining) {
+                btnStop.click();
+            }
+        });
+
+        document.getElementById('show-arrows').addEventListener('change', (e) => {
+            toggleArrows(e.target.checked);
+        });
+
+        // Start
+        initGrid();
+
+    </script>
+</body>
+</html>
